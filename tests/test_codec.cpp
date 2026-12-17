@@ -33,6 +33,21 @@ int main() {
             frame[38]=2; CHECK(!decode(frame)); // missing continuation flag
         }
     }
+    // Check an explicit v2 frame with a small payload and a six-element
+    // golden layout for a maximum-length v2 datagram.
+    const auto v2short=encode(src,broadcast,{'h','i'},2,0x123,{1,2,3,4});
+    auto v2golden=golden; v2golden[38]=2;
+    CHECK(v2short==v2golden && decode(v2short)->version==2);
+    const auto full=encode(src,broadcast,Bytes(max_v2,0xa5),2,0,{0,0,0,0});
+    CHECK(full.size()==32+1470+6*7);
+    for (unsigned i=0;i<6;++i) {
+        const auto off=32+257*i;
+        CHECK(full[off]==221 && full[off+1]==(i<5?255:225));
+        CHECK(full[off+6]==(i<5?0x12:2));
+    }
+    for (std::size_t n=0;n<full.size();++n) CHECK(!decode(full.data(),n));
+    auto bad=full; bad[32+5*257+6]=0x12; CHECK(!decode(bad));
+    auto mixed=full; mixed[32+5*257+6]=1; CHECK(!decode(mixed));
     try { (void)encode(src,broadcast,Bytes(251),1,0,{}); CHECK(false); } catch(const std::invalid_argument&) {}
     try { (void)encode(src,broadcast,Bytes(1471),2,0,{}); CHECK(false); } catch(const std::invalid_argument&) {}
     for (auto index : {0,16,24,25,32,33,34,37,38}) {
@@ -61,6 +76,18 @@ int main() {
         wire[1]^=0x40; got=0;
         for (std::size_t i=0;i<len;++i) got+=ce_feed(&parser,wire[i],&b);
         CHECK(got==0);
+    }
+    // Worst-case COBS runs and zero-filled maximum-size messages.
+    for (uint8_t fill : {uint8_t(0),uint8_t(0xff)}) {
+        ce_message a{},b{};
+        a.type=CE_RX; a.id=65535; a.size=CE_MAX_DATA;
+        std::fill_n(a.data,a.size,fill);
+        uint8_t wire[CE_MAX_WIRE]; const auto len=ce_pack(&a,wire);
+        CHECK(len>0 && len<=CE_MAX_WIRE);
+        unsigned got=0;
+        for (std::size_t i=0;i<len;++i) got+=ce_feed(&parser,wire[i],&b);
+        CHECK(got==1 && b.size==CE_MAX_DATA && std::equal(a.data,a.data+a.size,b.data));
+        a.size=CE_MAX_DATA+1; CHECK(!ce_pack(&a,wire));
     }
     ce_message msg{};
     for (std::size_t i=0;i<CE_MAX_WIRE+40;++i) CHECK(!ce_feed(&parser,1,&msg));

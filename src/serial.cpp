@@ -121,6 +121,7 @@ public:
 class Serial final : public Radio {
     Port port_;
     Mac mac_{};
+    std::size_t max_payload_=0; // negotiated in INFO
     ce_parser parser_{};
     std::uint16_t id_=0;
     std::deque<Packet> received_;
@@ -134,10 +135,10 @@ class Serial final : public Radio {
     void pump() {
         std::array<std::uint8_t,512> buf{};
         const auto n=port_.read_some(buf.data(),buf.size());
+        ce_message msg{};
         for (std::size_t i=0;i<n;++i) {
-            ce_message msg{};
             if (!ce_feed(&parser_,buf[i],&msg)) continue;
-            if (msg.type==CE_RX && msg.size>=12 && msg.size<=12+max_v1) {
+            if (msg.type==CE_RX && msg.size>=12 && max_payload_ && msg.size<=12+max_payload_) {
                 Packet p;
                 std::copy_n(msg.data,6,p.source.begin());
                 std::copy_n(msg.data+6,6,p.destination.begin());
@@ -173,17 +174,26 @@ public:
             write_message(msg);
             auto response=wait_reply(CE_INFO,msg.id,500ms);
             if (!response) continue;
-            if (response->size!=8 || response->data[0]!=CE_WIRE_VERSION)
+            if (response->size==8 && response->data[0]==CE_WIRE_VERSION_LEGACY) {
+                max_payload_=max_v1;
+            } else if (response->size==10 && response->data[0]==CE_WIRE_VERSION) {
+                max_payload_=std::size_t(response->data[8]) |
+                             (std::size_t(response->data[9])<<8);
+                if (max_payload_==0 || max_payload_>max_v2)
+                    throw std::runtime_error("Invalid ESP32 maximum payload");
+            } else {
                 throw std::runtime_error("Incompatible cross-espnow firmware");
+            }
             std::copy_n(response->data+2,6,mac_.begin());
             return;
         }
         throw std::runtime_error("No ESP32 bridge response; check port, firmware and 115200 baud");
     }
     Mac local_mac() const override { return mac_; }
-    std::size_t max_payload() const override { return max_v1; }
+    std::size_t max_payload() const override { return max_payload_; }
     void send(const Mac& dest,const Bytes& payload) override {
-        if (payload.empty() || payload.size()>max_v1) throw std::invalid_argument("Serial payload must be 1..250 bytes");
+        if (payload.empty() || payload.size()>max_payload_)
+            throw std::invalid_argument("Serial payload must be 1.."+std::to_string(max_payload_)+" bytes");
         ce_message msg{};
         msg.type=CE_SEND; msg.id=++id_; msg.size=6+payload.size();
         std::copy(dest.begin(),dest.end(),msg.data);

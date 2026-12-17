@@ -1,7 +1,7 @@
 # Copyright 2026 Ib Helmer Nielsen
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.16)
-project(cross_espnow VERSION 0.1.0 LANGUAGES CXX)
+project(cross_espnow VERSION 0.2.0 LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CTest)
 find_package(Threads REQUIRED)

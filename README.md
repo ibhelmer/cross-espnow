@@ -6,7 +6,7 @@ for Linux and Windows, with an ESP32 USB/UART radio backend written in C.
 **Author:** Ib Helmer Nielsen  
 **Copyright:** © 2026 Ib Helmer Nielsen  
 **License:** Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE))  
-**Version:** 0.1.0 — experimental / hardware validation pending.
+**Version:** 0.2.0 — experimental / hardware validation pending.
 
 ESP-NOW carries application bytes inside IEEE 802.11 vendor-specific Action
 frames instead of TCP/IP. Devices can exchange messages on the same Wi-Fi
@@ -19,7 +19,7 @@ channel without associating with an access point.
 | Host language | C++17 | C++17 | C++17 |
 | Interface | AF_PACKET + radiotap | POSIX serial | Win32 serial |
 | Send / receive | Implemented; depends on driver | Implemented | Implemented |
-| ESP-NOW payload | v1: 1–250 bytes; v2: 251–1470 bytes | 1–250 bytes | 1–250 bytes |
+| ESP-NOW payload | up to 1470 bytes (v2); 250 bytes for v1 | up to 1470 bytes (v2) | up to 1470 bytes (v2) |
 | Channel selection | `iw` | ESP32 firmware config | ESP32 firmware config |
 | Radio needed | Injection-capable Wi-Fi adapter | ESP32 DevKit | ESP32 DevKit |
 
@@ -34,9 +34,24 @@ ESP-NOW over TCP/UDP.
 The native Linux backend implements the actual ESP-NOW frame format
 independently. The serial backend delegates radio processing to firmware.
 
-> Initial release: compiled and software-tested on Linux. Windows builds
-> are configured in CI; physical Wi-Fi/ESP32 testing and firmware flashing
-> must still be performed. Windows and firmware builds are not locally verified.
+> Experimental release: host and firmware builds are checked by GitHub
+> Actions. Software tests do not establish radio interoperability.
+> Physical Wi-Fi/ESP32 testing is still required.
+
+### ESP-NOW v2 support (v0.2.0)
+
+All three transports now support a maximum **1470-byte application payload**
+per ESP-NOW v2 transmission. A Linux native send uses a v1 frame for
+payloads up to 250 bytes and a v2 frame above that threshold. The ESP32
+uses the ESP-IDF stack to encode and decode its radio frames; the serial
+client delegates the on-air frame version to that stack. The receiver
+must also support v2 for packets longer than 250 bytes.
+
+The upgraded host automatically negotiates the USB radio's maximum
+payload size. The previous v0.1.0 bridge firmware remains usable with
+the new host, but is limited to 250 bytes. Flash v0.2.0 firmware to
+enable 1470-byte messages. The old v0.1.0 host does not understand the
+new USB bridge INFO response; update the host application too.
 
 ## Architecture
 
@@ -175,12 +190,13 @@ the same COM port simultaneously in a serial monitor.
 ## 4. Flash the ESP32 USB radio bridge (both platforms)
 
 Use a classic ESP32 DevKit with ESP32-WROOM and an onboard USB-to-UART0
-bridge (e.g. CP210x or CH340). This firmware targets **ESP-IDF v5.4.x**,
-whose send callback signature it uses; other IDF versions are not
-validated. The board does not need to be associated with an AP.
+bridge (e.g. CP210x or CH340). This firmware targets **ESP-IDF v5.4.2 or later in the 5.4 series**,
+whose send callback signature it uses. CI pins v5.4.2. Earlier SDK
+versions lack the corrected 1470-byte limit; later SDK series may
+require callback changes. The board does not need to associate with an AP.
 
-Install ESP-IDF 5.4.x using Espressif's installation guide:
-https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32/get-started/
+Install ESP-IDF 5.4.2 using Espressif's installation guide:
+https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/get-started/
 
 In an ESP-IDF terminal, from the repository root:
 
@@ -243,9 +259,31 @@ a Linux receiver (`espnow-cli serial /dev/ttyUSB0 receive` or
 ```
 
 For unicast, use the actual destination radio MAC printed by `info`.
-Serial mode uses the ESP32 station MAC, not the PC's MAC. USB firmware
-limits payloads to 250 bytes for v1 compatibility. Native Linux can also
-encode v2 frames up to 1470 bytes for v2-capable peers.
+Serial mode uses the ESP32 station MAC, not the PC's MAC. Both USB
+and native transports support up to 1470 bytes with v2-capable peers.
+For v1-only peers, keep payloads at 250 bytes or less. Check the maximum
+local payload with `espnow-cli ... info` (it does not detect the remote
+peer's capabilities).
+
+### Test a full v2 payload (1470 bytes)
+
+Start a v2-capable receiver on the same channel as described above.
+For Linux with the serial bridge (Python 3 only generates the hex string):
+
+```bash
+espnow-cli serial /dev/ttyUSB0 send-hex ff:ff:ff:ff:ff:ff "$(python3 -c 'print("ab" * 1470)')"
+```
+
+For Windows with an ESP32 on COM5:
+
+```powershell
+.\build\Release\espnow-cli.exe serial COM5 send-hex ff:ff:ff:ff:ff:ff ("ab" * 1470)
+```
+
+The receiver should show `[1470 bytes]` and the complete binary payload.
+This is one ESP-NOW v2 application datagram (multiple vendor elements),
+not application-level fragmentation. A 1471-byte payload is rejected
+before transmission.
 
 ## 6. Use the C++ library in your application
 
@@ -310,14 +348,20 @@ little-endian). The serial parser is bounded and recovers at delimiters.
 | Type | Direction | Body |
 |---|---|---|
 | 0x01 HELLO | host → radio | empty |
-| 0x81 INFO | radio → host | wire version (1), channel, station MAC (6 B) |
-| 0x02 SEND | host → radio | destination MAC (6 B), data (1–250 B) |
+| 0x81 INFO | radio → host | wire version (2), channel, station MAC (6 B), maximum radio payload (2 B, little-endian) |
+| 0x02 SEND | host → radio | destination MAC (6 B), data (1–1470 B) |
 | 0x82 STATUS | radio → host | one byte: 0 submitted, 1 bad size, 2 ESP-IDF error, 3 busy |
-| 0x83 RX | radio → host | source MAC (6 B), destination MAC (6 B), data (0–250 B) |
+| 0x83 RX | radio → host | source MAC (6 B), destination MAC (6 B), data (0–1470 B) |
 
 Responses echo the request ID. RX messages are asynchronous, ID 0.
+For legacy wire version 1, INFO has no trailing maximum field and the
+host assumes 250 bytes. Version 2 has larger COBS/CRC buffers to fit a
+1470-byte payload plus 12 bytes of RX addresses and five protocol bytes.
+The bridge does not report the received on-air version, so serial
+`Packet.version` is 0 (unknown); native Linux reports 1 or 2.
+
 Host receive queue holds up to 64 packets and drops oldest on overflow;
-firmware holds 16 and drops incoming packets on overflow. A serial send
+firmware holds 8 and drops incoming packets on overflow. A serial send
 waits at most two seconds for acceptance. Firmware adds unencrypted
 peers as needed, up to the ESP-IDF peer limit; reboot clears the peer
 table. No automatic retries or over-air acknowledgements are exposed.
@@ -335,14 +379,19 @@ table. No automatic retries or over-air acknowledgements are exposed.
 - Windows TX requires the USB bridge. Native Linux operation depends
   on the actual Wi-Fi driver and regulatory/channel configuration.
 - No IP routing, virtual NIC, automatic channel negotiation or secure
-  peer discovery. Serial transport is capped at 250 radio bytes.
+  peer discovery. The serial link runs at 115200 baud (8N1), so its
+  sustained throughput is lower than the radio's; large payload
+  support is not a throughput guarantee.
 - Software tests include a known frame vector, v1/v2 boundaries,
   malformed/truncated frames, radiotap/FCS, CRC/COBS round trips and
   randomized malformed inputs. Linux also runs a pseudo-terminal
-  integration test for serial handshake, sending, reception and timeout.
-- CI builds host code on Ubuntu and Windows. A successful host build
-  does not demonstrate RF interoperability. The firmware and both
-  radio backends need validation on real hardware.
+  integration test for legacy and v2 serial handshake, sending and
+  reception at 250, 251 and 1470 bytes, oversized-payload rejection
+  and timeout.
+- CI builds host code on Ubuntu and Windows and compiles firmware on
+  ESP-IDF v5.4.2. A successful compile and software test do not
+  demonstrate RF interoperability. Both radio backends need validation
+  on real hardware.
 
 Suggested hardware acceptance test:
 
@@ -351,13 +400,13 @@ Suggested hardware acceptance test:
 3. Send a broadcast and unicast in each direction across Windows/Linux,
    first via USB on both sides, then with Linux native Wi-Fi.
 4. Verify binary payloads, 250-byte payloads, wrong-channel behavior
-   and (native v2 peers only) 1470-byte messages. Use a third monitor
+   and 1470-byte messages with v2 peers on both transports. Use a third monitor
    interface with Wireshark to inspect the on-air frames.
 5. Check packet loss and delivery at the application layer before use.
 
 ## References
 
-- [Espressif ESP-NOW programming guide](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32/api-reference/network/esp_now.html)
+- [Espressif ESP-NOW programming guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32/api-reference/network/esp_now.html)
 - [Linux mac80211 frame injection](https://www.kernel.org/doc/html/latest/networking/mac80211-injection.html)
 - [Linux packet sockets](https://man7.org/linux/man-pages/man7/packet.7.html)
 - [Microsoft TCP/IP raw sockets](https://learn.microsoft.com/en-us/windows/win32/winsock/tcp-ip-raw-sockets-2)

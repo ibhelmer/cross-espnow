@@ -8,8 +8,12 @@
 
 // USB wire format: COBS([type, id low, id high, data..., CRC16 little-endian]) + 0.
 // CRC-16/CCITT-FALSE, initial 0xffff. Zero delimiters also resynchronize after noise.
-#define CE_WIRE_VERSION 1u
-#define CE_MAX_DATA 262u
+// USB version 2 extends the INFO body and increases the payload limit.
+#define CE_WIRE_VERSION_LEGACY 1u
+#define CE_WIRE_VERSION 2u
+#define CE_RADIO_MAX_V1 250u
+#define CE_RADIO_MAX_V2 1470u
+#define CE_MAX_DATA (12u+CE_RADIO_MAX_V2)
 #define CE_MAX_RAW (CE_MAX_DATA+5u)
 #define CE_MAX_WIRE (CE_MAX_RAW+CE_MAX_RAW/254u+3u)
 enum { CE_HELLO=1, CE_SEND=2, CE_INFO=0x81, CE_STATUS=0x82, CE_RX=0x83 };
