@@ -1,0 +1,8 @@
+# Copyright 2026 Ib Helmer Nielsen
+# SPDX-License-Identifier: Apache-2.0
+menu "Cross ESP-NOW bridge"
+    config CROSS_ESPNOW_CHANNEL
+        int "2.4 GHz Wi-Fi channel"
+        range 1 11
+        default 6
+endmenu

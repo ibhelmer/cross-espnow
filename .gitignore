@@ -1,0 +1,9 @@
+build/
+build-make/
+out/
+.vs/
+CMakeUserPresets.json
+firmware/esp32/sdkconfig
+firmware/esp32/sdkconfig.old
+firmware/esp32/managed_components/
+firmware/esp32/dependencies.lock

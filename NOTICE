@@ -1,0 +1,8 @@
+cross-espnow
+Copyright 2026 Ib Helmer Nielsen
+
+Author: Ib Helmer Nielsen
+Licensed under the Apache License, Version 2.0.
+ESP-NOW is a protocol defined by Espressif Systems. This independent
+implementation is not affiliated with or endorsed by Espressif Systems.
+ESP-IDF is an external dependency, governed by its own licenses.
