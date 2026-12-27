@@ -1,0 +1,6 @@
+ESP-NOW USB AT Dongle
+Copyright 2026 Ib Helmer Nielsen
+
+Licensed under the Apache License, Version 2.0.
+The Arduino-ESP32 and ESP-IDF libraries are separate dependencies distributed
+under their respective licenses and are not bundled in this project.
